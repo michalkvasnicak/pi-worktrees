@@ -8,7 +8,8 @@
   "license": "MIT",
   "author": "Michal Kvasničák",
   "files": [
-    "extension.ts"
+    "extension.ts",
+    "CHANGELOG.md"
   ],
   "type": "module",
   "scripts": {
