@@ -1,0 +1,40 @@
+{
+  "name": "@michalkvasnicak/pi-worktrees",
+  "version": "0.1.0",
+  "description": "Create Git worktrees and switch Pi's built-in tools to them.",
+  "keywords": [
+    "pi-package"
+  ],
+  "files": [
+    "extension.ts"
+  ],
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "lint": "oxlint",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@types/node": "^24.0.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.0",
+    "oxfmt": "^0.72.0",
+    "oxlint": "^1.87.0",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,json,jsonc}": "oxfmt --write"
+  },
+  "packageManager": "pnpm@10.33.2",
+  "pi": {
+    "extensions": [
+      "./extension.ts"
+    ]
+  }
+}
