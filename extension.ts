@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
@@ -59,7 +59,7 @@ async function createWorktree(pi: ExtensionAPI, cwd: string, branch: string): Pr
 }
 
 export default function (pi: ExtensionAPI) {
-  let worktreeCwd: string | undefined;
+  let worktrees: string[] = [];
   const redirectedTools = new Set<string>();
 
   function setToolCwd(cwd: string) {
@@ -97,34 +97,53 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  function restoreWorktree(ctx: ExtensionContext) {
-    const entry = ctx.sessionManager.getBranch().findLast((entry) => {
-      return entry.type === 'custom_message' && entry.customType === worktreeMessageType;
-    });
-    const details = entry?.type === 'custom_message' ? entry.details : undefined;
-    worktreeCwd =
-      details !== null &&
-      typeof details === 'object' &&
-      'cwd' in details &&
-      typeof details.cwd === 'string'
-        ? details.cwd
-        : undefined;
-    if (worktreeCwd || redirectedTools.size > 0) {
-      setToolCwd(worktreeCwd ?? ctx.cwd);
+  function applyWorktrees(ctx: ExtensionContext, nextWorktrees: string[]) {
+    const cwd = nextWorktrees.at(-1);
+    if (cwd || redirectedTools.size > 0) {
+      setToolCwd(cwd ?? ctx.cwd);
     }
+    worktrees = nextWorktrees;
   }
 
-  pi.on('session_start', (_event, ctx) => restoreWorktree(ctx));
-  pi.on('session_tree', (_event, ctx) => restoreWorktree(ctx));
+  function restoreWorktrees(ctx: ExtensionContext) {
+    const restored: string[] = [];
+    for (const entry of ctx.sessionManager.getBranch()) {
+      if (entry.type !== 'custom_message' || entry.customType !== worktreeMessageType) {
+        continue;
+      }
+
+      const details = entry.details;
+      if (!details || typeof details !== 'object') {
+        continue;
+      }
+      if ('cwd' in details && typeof details.cwd === 'string') {
+        restored.push(details.cwd);
+      } else if ('exit' in details && details.exit === true) {
+        restored.pop();
+      }
+    }
+    applyWorktrees(ctx, restored);
+  }
+
+  function recordSwitch(content: string, details: { cwd: string } | { exit: true }) {
+    pi.sendMessage(
+      { customType: worktreeMessageType, content, display: true, details },
+      { triggerTurn: false },
+    );
+  }
+
+  pi.on('session_start', (_event, ctx) => restoreWorktrees(ctx));
+  pi.on('session_tree', (_event, ctx) => restoreWorktrees(ctx));
 
   pi.on('before_agent_start', (event) => {
-    if (worktreeCwd) {
-      event.systemPromptOptions.cwd = worktreeCwd;
+    const cwd = worktrees.at(-1);
+    if (cwd) {
+      event.systemPromptOptions.cwd = cwd;
     }
   });
 
   pi.on('user_bash', () => {
-    const cwd = worktreeCwd;
+    const cwd = worktrees.at(-1);
     if (!cwd) {
       return;
     }
@@ -149,21 +168,40 @@ export default function (pi: ExtensionAPI) {
       await ctx.waitForIdle();
 
       try {
-        const cwd = await createWorktree(pi, worktreeCwd ?? ctx.cwd, branch);
-        setToolCwd(cwd);
-        worktreeCwd = cwd;
-        pi.sendMessage(
-          {
-            customType: worktreeMessageType,
-            content: `Created branch "${branch}". The working directory for Pi’s built-in tools is now ${cwd}.`,
-            display: true,
-            details: { cwd },
-          },
-          { triggerTurn: false },
+        const cwd = await createWorktree(pi, worktrees.at(-1) ?? ctx.cwd, branch);
+        applyWorktrees(ctx, [...worktrees, cwd]);
+        recordSwitch(
+          `Created branch "${branch}". The working directory for Pi’s built-in tools is now ${cwd}.`,
+          { cwd },
         );
       } catch (error) {
         ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error');
       }
+    },
+  });
+
+  pi.registerCommand('worktree-exit', {
+    description: 'Switch tools back to the previous checkout without removing the worktree',
+    handler: async (_args, ctx) => {
+      await ctx.waitForIdle();
+
+      if (worktrees.length === 0) {
+        ctx.ui.notify('There is no previous checkout to return to.', 'info');
+        return;
+      }
+
+      const previous = worktrees.slice(0, -1);
+      const cwd = previous.at(-1) ?? ctx.cwd;
+      const directory = await stat(cwd).catch(() => undefined);
+      if (!directory?.isDirectory()) {
+        ctx.ui.notify(`Cannot return to the previous checkout: ${cwd} is unavailable.`, 'error');
+        return;
+      }
+
+      applyWorktrees(ctx, previous);
+      recordSwitch(`The working directory for Pi’s built-in tools is back to ${cwd}.`, {
+        exit: true,
+      });
     },
   });
 }
