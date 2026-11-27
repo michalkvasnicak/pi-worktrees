@@ -5,6 +5,8 @@
   "keywords": [
     "pi-package"
   ],
+  "license": "MIT",
+  "author": "Michal Kvasničák",
   "files": [
     "extension.ts"
   ],
